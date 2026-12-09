@@ -1,0 +1,24 @@
+# Datos de pacientes (nombres, documentos, medicamentos = dato de salud): nunca al repo
+entrada/
+salida/
+docs/
+*.db
+*.db-journal
+*.xlsx
+*.pdf
+
+# Firmas reales de las enfermeras: el repo Accion-Salud/Suministro es PUBLICO.
+# Se copian a mano (USB) al PC donde se arma el .exe. Quitar esta linea solo si el repo pasa a privado.
+assets/*_firma.png
+
+# Python / PyInstaller
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+
+# Sistema
+.DS_Store
+Thumbs.db
