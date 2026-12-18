@@ -155,9 +155,10 @@ def hora_12(h):
     return dt.datetime.strptime(h, "%H:%M:%S").strftime("%I:%M %p").lstrip("0")
 
 
-def dias_del_mes(mes, ingreso=None, egreso=None):
+def dias_del_mes(mes, ingreso=None, egreso=None, desde=1, hasta=31):
+    """Dias del mes entre el dia desde y el dia hasta (31 = fin de mes), recortados por ingreso/egreso."""
     y, m = map(int, mes.split("-"))
-    ini, fin = dt.date(y, m, 1), dt.date(y, m, calendar.monthrange(y, m)[1])
+    ini, fin = dt.date(y, m, desde), dt.date(y, m, min(hasta, calendar.monthrange(y, m)[1]))
     if ingreso:
         ini = max(ini, ingreso.date())
     if egreso:
@@ -266,17 +267,22 @@ def guardar_plantilla(con, nombre, lineas):
     con.commit()
 
 
-def generar_paciente(con, *, lote, excel, sede, mes, pac, plantilla, enc, no_ingreso):
+def nombre_pdf(documento, sufijo=""):
+    """sufijo '' = mes completo; '_01-15' = periodo, para no pisar el PDF de otro periodo del mismo mes."""
+    return f"{documento}{sufijo}.pdf"
+
+
+def generar_paciente(con, *, lote, excel, sede, mes, pac, plantilla, enc, no_ingreso, sufijo=""):
     """Hace el PDF de un paciente y lo registra en el historial. Devuelve la ruta."""
     filas = filas_paciente(lineas_de(con, plantilla["id"]), pac["dias"])
     carpeta = SALIDA / sede["nombre"] / mes
     carpeta.mkdir(parents=True, exist_ok=True)
-    ruta = carpeta / f"{pac['documento']}.pdf"
+    ruta = carpeta / nombre_pdf(pac["documento"], sufijo)
     fecha = (pac["ingreso"] or dt.datetime.now()).strftime("%d/%m/%Y")
     generar_pdf(ruta, sede, pac, {**enc, "fecha": fecha, "no_ingreso": no_ingreso}, filas)
     con.execute("INSERT INTO generacion (lote, excel, sede, mes, documento, nombre, plantilla, no_ingreso,"
                 " filas, pdf) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (lote, excel, sede["nombre"], mes, pac["documento"], pac["nombre"], plantilla["nombre"],
+                (lote, excel, sede["nombre"], mes + sufijo.replace("_", " "), pac["documento"], pac["nombre"], plantilla["nombre"],
                  str(no_ingreso), len(filas), str(ruta.relative_to(BASE))))
     con.execute("INSERT OR REPLACE INTO paciente (documento, nombre, no_ingreso) VALUES (?,?,?)",
                 (pac["documento"], pac["nombre"], no_ingreso))
@@ -292,6 +298,10 @@ def autotest():
     assert len(dias_del_mes("2026-11")) == 30
     assert dias_del_mes("2026-11", egreso=dt.datetime(2026, 10, 23)) == []
     assert dias_del_mes("2026-11", ingreso=dt.datetime(2026, 11, 25))[0] == dt.date(2026, 11, 25)
+    p = dias_del_mes("2026-11", desde=10, hasta=15)
+    assert (p[0], p[-1], len(p)) == (dt.date(2026, 11, 10), dt.date(2026, 11, 15), 6)
+    assert len(dias_del_mes("2026-11", desde=16)) == 15
+    assert dias_del_mes("2026-11", egreso=dt.datetime(2026, 11, 5), desde=10) == []
     ln = {"codigo": "M1", "nombre": "X", "cant": 1, "dosis": "1 mg", "medida": "Miligramos", "via": "Oral",
           "hora": "20:00:00", "obs": "clinica", "obs_casa": "casa"}
     filas = filas_paciente([ln], dias_del_mes("2026-11", ingreso=dt.datetime(2026, 11, 6))[:3])

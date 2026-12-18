@@ -28,7 +28,10 @@ Users: 2 workers, fully local, each on their own PC. One branch per run; the wor
   used per documento and fills it in again next time the Excel is loaded (user: few patients, "just to keep track").
   Assumes the number stays the same month to month — edit the cell if not.
   Fecha Ingreso = the patient's Excel FECHA INGRESO (today if empty). Patients with no days in the month show "sin días".
-- PDFs → `salida/<SEDE>/<AAAA-MM>/<documento>.pdf`. Every PDF is logged in table `generacion`.
+- Period (user, 2026-12-09): "Del día __ al __" next to Mes (default 1 → empty = end of month). Rows only for those days
+  (still cut by FECHA INGRESO/EGRESO). The period is fixed at "Cargar pacientes"; changing the fields afterwards needs a reload.
+- PDFs → `salida/<SEDE>/<AAAA-MM>/<documento>.pdf` for the full month, `<documento>_DD-DD.pdf` for a partial period
+  (so two periods of one month don't overwrite each other). Historial "Mes" shows e.g. `2026-11 01-15`. Every PDF is logged in table `generacion`.
 - **Plantillas**: list + contents of saved templates; form to build a new one (article from catalog,
   cant, dosis, medida, vía, hora, observation texts — left empty they are auto-filled). "Artículo nuevo…" opens one
   modal form (código, nombre, dosis, medida, vía; Enter saves, Esc cancels) that adds to the catalog and selects it.
@@ -67,6 +70,11 @@ Users: 2 workers, fully local, each on their own PC. One branch per run; the wor
 ## Format facts (from docs/format samples)
 - Letter landscape, created by MS Reporting Services. Header block only on page 1; table continues on next pages. Column widths in `ANCHOS` match the sample.
 - Branch differences: logo (CREAS for Montería/Lorica, Acción Salud for Sahagún), address, email, nurse + signature, convenio.
+- Sahagún samples (analysis 2026-12-09): the HORA column is unreliable. Evening doses show 08:00 (or 12-hour 07:00/06:00/02:00
+  without PM) while the observation text says the real time ("HORA: 8:00 PM", "EN CASA 8PM"). When reading a sample to build a
+  template, trust the observation's time. Lorica samples didn't show this. The app writes the same time in both, so its output is consistent.
+- Article codes seen in samples but not in the seed catalog: 3381 / 2624 LEVETIRACETAM 1000 / 500 MG, 630000768 QUETIAPINA 200MG
+  TAB (TIQUEPIN), 545 LAMOTRIGINA TABLETA DISPERSABLE 50 MG (workers add them with "Artículo nuevo…").
 - Assets in `assets/` were extracted from the sample PDFs (signatures downscaled).
 - docs/format/medicamentos = Sahagún sample outputs, docs/format/HOJA DE ADMINISTRACION DE MEDICAMENTOS = Lorica, InfSuministroArticulos.pdf = Montería.
 
@@ -96,7 +104,16 @@ Users: 2 workers, fully local, each on their own PC. One branch per run; the wor
 - Delete the screenshots afterwards (they show patient names). Don't test the modal form with the root window
   withdrawn: `wait_visibility()` hangs.
 
-## Next session (2026-12-09): install on the 2 workers' PCs — Windows, as a .exe (user)
+## Build status (2026-12-09): steps 0–3 DONE on the build PC
+- Build PC = Windows 11, 64-bit, Python 3.14.0 (`py`; there's no `python` on PATH), Tk 8.6. Repo at `C:\Users\NRMac\Desktop\Suministro`.
+  Signatures present. `.venv` created, self-test OK, `dist\Suministro.exe` built (~22 MB, 64-bit → workers need 64-bit Windows 10+).
+- Smoke test from a scratch folder: exe starts, creates `suministro.db` (3 sedes, 23 articles) + `entrada\` + `salida\` next to itself,
+  Segoe UI rendering OK (nothing cut off), icon shows. NOT tested yet: generating a PDF from the exe (signatures bundled?).
+- Decision (user): each worker keeps their own DB (same structure, created by the exe on first start). Don't copy a DB.
+- Next session (user): send `dist\Suministro.exe` to the 2 workers' PCs over the local network, then steps 4–6 below.
+  Rebuild first if the code changed: step 3 command (+ `--noconfirm`).
+
+## Install plan: the 2 workers' PCs — Windows, as a .exe (user)
 Plan (user): the build PC is the user's OLD Windows PC; the code gets there through the GitHub repo
 (public → "Download ZIP" works without logging in). Build `Suministro.exe` there with PyInstaller (it can't be built
 from the Mac), then copy the .exe to the 2 workers' PCs.
@@ -115,11 +132,11 @@ Workers don't need Python. `suministro.py` already handles the frozen case: when
    (pillow converts the PNG icon to .ico; `--windowed` = no console). Result: `dist\Suministro.exe`.
 4. On each PC: a folder like `C:\Suministro\` (or Documents — a folder the user can write to, NOT Program Files) with
    `Suministro.exe`; desktop shortcut to it. First start creates `suministro.db`, `entrada\`, `salida\` there.
-   Optionally copy the current `suministro.db` instead (no patient records, only sedes + articles).
+   Don't copy a DB (user: each PC starts its own).
 5. Check: window looks right with Windows fonts (Segoe UI: cut-off buttons/columns?), icon shows, one test PDF
    generates and opens (Historial double-click), then delete the test PDF and run a wipe of generacion/paciente.
 6. Watch for: Windows Defender / SmartScreen may flag an unsigned PyInstaller .exe ("More info → Run anyway");
    onefile start takes a few seconds (it unpacks each time). If either is a problem: `--onedir` instead (folder + exe).
 7. Each PC has its own DB: templates, new articles and No. Ingreso tracking are NOT shared between the 2 workers.
-   Ask the user if that's OK, or whether to create templates once and copy the DB to both PCs.
+   User confirmed this is OK (2026-12-09).
 8. Updates: rebuild the .exe and replace it; the DB and folders next to it stay.

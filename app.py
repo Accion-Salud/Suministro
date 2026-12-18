@@ -106,6 +106,13 @@ class App(tk.Tk):
         cb.bind("<<ComboboxSelected>>", lambda e: self.v_convenio.set(self.sedes[self.v_sede.get()]["convenio"]))
         ttk.Label(form, text="Mes (AAAA-MM)").grid(row=1, column=2, sticky="e")
         ttk.Entry(form, textvariable=self.v_mes, width=10).grid(row=1, column=3, sticky="w")
+        self.v_desde, self.v_hasta = tk.StringVar(value="1"), tk.StringVar()
+        dias = ttk.Frame(form)
+        dias.grid(row=1, column=4, sticky="w", padx=(16, 0))
+        ttk.Label(dias, text="Del día").pack(side="left")
+        ttk.Entry(dias, textvariable=self.v_desde, width=4).pack(side="left", padx=4)
+        ttk.Label(dias, text="al").pack(side="left")
+        ttk.Entry(dias, textvariable=self.v_hasta, width=4).pack(side="left", padx=4)  # vacío = fin de mes
         ttk.Label(form, text="No. Ingreso inicial").grid(row=2, column=0, sticky="w")
         ttk.Entry(form, textvariable=self.v_ingreso, width=10).grid(row=2, column=1, sticky="w")
         ttk.Label(form, text="Hora").grid(row=2, column=2, sticky="e")
@@ -151,15 +158,21 @@ class App(tk.Tk):
         if ruta:
             self.v_excel.set(ruta)
 
-    def mes(self):
-        dt.datetime.strptime(self.v_mes.get().strip(), "%Y-%m")
-        return self.v_mes.get().strip()
+    def periodo(self):
+        """(mes, desde, hasta, sufijo del PDF). ValueError si algo no cuadra."""
+        mes = self.v_mes.get().strip()
+        d = dt.datetime.strptime(mes, "%Y-%m")
+        ultimo = S.calendar.monthrange(d.year, d.month)[1]
+        desde, hasta = int(self.v_desde.get() or 1), int(self.v_hasta.get() or ultimo)
+        if not 1 <= desde <= hasta <= ultimo:
+            raise ValueError
+        return mes, desde, hasta, "" if (desde, hasta) == (1, ultimo) else f"_{desde:02d}-{hasta:02d}"
 
     def cargar_pacientes(self):
         try:
-            mes = self.mes()
+            mes, desde, hasta, sufijo = self.periodo()
         except ValueError:
-            return messagebox.showerror("Mes", "El mes debe ser AAAA-MM, ej. 2026-11")
+            return messagebox.showerror("Período", "Mes debe ser AAAA-MM (ej. 2026-11) y los días de 1 al último del mes, el primero no mayor que el segundo.")
         if not self.v_excel.get():
             return messagebox.showerror("Excel", "Elija el archivo Excel.")
         try:
@@ -170,13 +183,14 @@ class App(tk.Tk):
         guardados = dict(self.con.execute("SELECT documento, no_ingreso FROM paciente"))
         for i, p in enumerate(self.pacientes):
             p["no_ingreso"] = guardados.get(p["documento"])
-            p["dias"] = S.dias_del_mes(mes, p["ingreso"], p["egreso"])
-            p["estado"] = "pendiente" if p["dias"] else f"sin días en {mes}"
+            p["dias"] = S.dias_del_mes(mes, p["ingreso"], p["egreso"], desde, hasta)
+            p["estado"] = "pendiente" if p["dias"] else "sin días en el período"
             p["marcado"] = bool(p["dias"])
             ing = p["ingreso"].strftime("%d/%m/%Y") if p["ingreso"] else ""
             self.tv.insert("", "end", iid=str(i), values=("", p["documento"], ing, p["no_ingreso"] or "", p["nombre"], p["estado"]))
             self.pintar(i)
-        self.v_estado.set(f"{len(self.pacientes)} pacientes cargados.")
+        self.carga = (mes, sufijo)  # generar usa el período con que se cargó, aunque luego cambien los campos
+        self.v_estado.set(f"{len(self.pacientes)} pacientes cargados. Período: {desde:02d} al {hasta:02d} de {mes}.")
 
     def pintar(self, i):
         p = self.pacientes[i]
@@ -208,17 +222,18 @@ class App(tk.Tk):
         plantilla = self.plantillas.get(self.v_plantilla.get())
         elegidos = [i for i, p in enumerate(self.pacientes) if p["marcado"]]
         try:
-            mes, no_ingreso = self.mes(), int(self.v_ingreso.get())
+            no_ingreso = int(self.v_ingreso.get())
             hora = dt.datetime.strptime(self.v_hora.get().strip(), "%H:%M:%S").strftime("%H:%M:%S")
         except ValueError:
-            return messagebox.showerror("Datos", "Revise Mes (AAAA-MM), No. Ingreso (número) y Hora (HH:MM:SS).")
+            return messagebox.showerror("Datos", "Revise No. Ingreso (número) y Hora (HH:MM:SS).")
         if not sede or not plantilla or not elegidos:
             return messagebox.showerror("Faltan datos", "Elija sede, plantilla y al menos un paciente marcado.")
+        mes, sufijo = self.carga
         carpeta = S.SALIDA / sede["nombre"] / mes
-        existen = [i for i in elegidos if (carpeta / f"{self.pacientes[i]['documento']}.pdf").exists()]
+        existen = [i for i in elegidos if (carpeta / S.nombre_pdf(self.pacientes[i]["documento"], sufijo)).exists()]
         if existen and not messagebox.askyesno("Sobrescribir", f"{len(existen)} PDF ya existen en {carpeta}. ¿Sobrescribirlos?"):
             return
-        if not messagebox.askyesno("Generar", f"¿Generar {len(elegidos)} PDF con '{plantilla['nombre']}' para {sede['nombre']} {mes}?"):
+        if not messagebox.askyesno("Generar", f"¿Generar {len(elegidos)} PDF con '{plantilla['nombre']}' para {sede['nombre']} {mes}{sufijo.replace('_', ' días ')}?"):
             return
         lote = dt.datetime.now().isoformat(timespec="seconds")
         enc = {"hora": hora, "convenio": self.v_convenio.get().strip()}
@@ -227,7 +242,8 @@ class App(tk.Tk):
             self.v_estado.set(f"Generando {n}/{len(elegidos)}: {p['documento']}…")
             self.update_idletasks()
             S.generar_paciente(self.con, lote=lote, excel=Path(self.v_excel.get()).name, sede=sede, mes=mes,
-                               pac=p, plantilla=plantilla, enc=enc, no_ingreso=p.get("no_ingreso") or no_ingreso)
+                               pac=p, plantilla=plantilla, enc=enc, no_ingreso=p.get("no_ingreso") or no_ingreso,
+                               sufijo=sufijo)
             p["estado"], p["marcado"] = f"generado: {plantilla['nombre']}", False
             self.pintar(i)
             if not p.get("no_ingreso"):
